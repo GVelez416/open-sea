@@ -4,37 +4,45 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QFormLayout, QLineEdit,
 from PyQt6.QtGui import QColor
 from PyQt6.QtCore import Qt, pyqtSignal
 
-class AxisSettingsDialog(QDialog):
+class PlotConfigurationDialog(QDialog):
     """
-    Dialog to configure axis settings with Tabs: Text & Appearance, Line & Ticks, Grid.
+    Unified Dialog to configure ALL plot settings (Horizontal, Vertical, Grid, Frame).
     Supports Live Apply and Persistent State.
     """
-    apply_clicked = pyqtSignal(dict) # Signal to emit settings on Apply
+    apply_clicked = pyqtSignal(dict) # Signal to emit FULL settings on Apply
 
-    def __init__(self, initial_settings, parent=None):
+    def __init__(self, current_settings, active_tab_index=0, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"{initial_settings.get('title', 'Axis')} Settings")
-        self.resize(500, 550) # Increased height for split grid sections
-        self.current_settings = initial_settings.copy()
+        self.setWindowTitle("Plot Configuration")
+        self.resize(600, 600)
+        self.settings = current_settings.copy() # Local copy to modify
         
         main_layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         main_layout.addWidget(self.tabs)
         
-        # --- Tab 1: Text & Appearance ---
-        self.tab_text = QWidget()
-        self.setup_text_tab()
-        self.tabs.addTab(self.tab_text, "Text & Appearance")
+        # --- Tab 1: Horizontal Axis ---
+        self.tab_x = QWidget()
+        self.widgets_x = self.setup_axis_tab(self.tab_x, 'bottom')
+        self.tabs.addTab(self.tab_x, "Horizontal Axis")
         
-        # --- Tab 2: Line & Ticks ---
-        self.tab_line = QWidget()
-        self.setup_line_tab()
-        self.tabs.addTab(self.tab_line, "Line & Ticks")
+        # --- Tab 2: Vertical Axis ---
+        self.tab_y = QWidget()
+        self.widgets_y = self.setup_axis_tab(self.tab_y, 'left')
+        self.tabs.addTab(self.tab_y, "Vertical Axis")
 
         # --- Tab 3: Grid ---
         self.tab_grid = QWidget()
-        self.setup_grid_tab()
+        self.widgets_grid = self.setup_grid_tab(self.tab_grid)
         self.tabs.addTab(self.tab_grid, "Grid")
+        
+        # --- Tab 4: Frame ---
+        self.tab_frame = QWidget()
+        self.widgets_frame = self.setup_frame_tab(self.tab_frame)
+        self.tabs.addTab(self.tab_frame, "Frame")
+        
+        # Set Initial Focus
+        self.tabs.setCurrentIndex(active_tab_index)
         
         # Buttons
         self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
@@ -47,232 +55,272 @@ class AxisSettingsDialog(QDialog):
         
         main_layout.addWidget(self.button_box)
         
-        # Load Initial Values
-        self.load_settings(initial_settings)
+        # Load Values into Widgets
+        self.load_values()
 
-    def setup_text_tab(self):
-        layout = QFormLayout(self.tab_text)
+    def setup_axis_tab(self, parent_widget, axis_key):
+        """Creates widgets for an axis tab (Horizontal or Vertical)."""
+        layout = QFormLayout(parent_widget)
+        widgets = {}
         
-        self.label_edit = QLineEdit()
-        layout.addRow("Title Text:", self.label_edit)
+        # Title
+        widgets['label'] = QLineEdit()
+        layout.addRow("Title Text:", widgets['label'])
         
+        # Font Group
         font_layout = QHBoxLayout()
-        self.font_combo = QFontComboBox()
-        self.font_size = QSpinBox()
-        self.font_size.setRange(5, 72)
-        self.bold_check = QCheckBox("Bold")
-        font_layout.addWidget(self.font_combo)
-        font_layout.addWidget(self.font_size)
-        font_layout.addWidget(self.bold_check)
+        widgets['font_family'] = QFontComboBox()
+        widgets['font_size'] = QSpinBox()
+        widgets['font_size'].setRange(5, 72)
+        widgets['bold'] = QCheckBox("Bold")
+        font_layout.addWidget(widgets['font_family'])
+        font_layout.addWidget(widgets['font_size'])
+        font_layout.addWidget(widgets['bold'])
         layout.addRow("Title Font:", font_layout)
         
         # Title Color
-        color_layout = QHBoxLayout()
-        self.btn_title_color = QPushButton("Select Color")
-        self.lbl_title_preview = QLabel("   ")
-        self.lbl_title_preview.setFixedSize(20, 20)
-        self.btn_title_color.clicked.connect(lambda: self.choose_color("title"))
-        color_layout.addWidget(self.btn_title_color)
-        color_layout.addWidget(self.lbl_title_preview)
-        layout.addRow("Title Color:", color_layout)
-        
-        self.col_title = QColor("black")
-
-    def setup_line_tab(self):
-        layout = QFormLayout(self.tab_line)
+        col_layout = QHBoxLayout()
+        widgets['title_color_btn'] = QPushButton("Select Color")
+        widgets['title_color_preview'] = QLabel("   ")
+        widgets['title_color_preview'].setFixedSize(20, 20)
+        widgets['title_color_val'] = QColor("black") # Storage
+        widgets['title_color_btn'].clicked.connect(lambda: self.choose_color(widgets['title_color_val'], widgets['title_color_preview']))
+        col_layout.addWidget(widgets['title_color_btn'])
+        col_layout.addWidget(widgets['title_color_preview'])
+        layout.addRow("Title Color:", col_layout)
         
         # Range
         range_layout = QHBoxLayout()
-        self.min_spin = QDoubleSpinBox()
-        self.min_spin.setRange(-1e50, 1e50)
-        self.min_spin.setDecimals(4) 
-        self.max_spin = QDoubleSpinBox()
-        self.max_spin.setRange(-1e50, 1e50)
-        self.max_spin.setDecimals(4)
+        widgets['min'] = QDoubleSpinBox()
+        widgets['min'].setRange(-1e50, 1e50)
+        widgets['min'].setDecimals(4)
+        widgets['max'] = QDoubleSpinBox()
+        widgets['max'].setRange(-1e50, 1e50)
+        widgets['max'].setDecimals(4)
         range_layout.addWidget(QLabel("Min:"))
-        range_layout.addWidget(self.min_spin)
+        range_layout.addWidget(widgets['min'])
         range_layout.addWidget(QLabel("Max:"))
-        range_layout.addWidget(self.max_spin)
+        range_layout.addWidget(widgets['max'])
         layout.addRow("Range:", range_layout)
         
         # Scale
-        self.scale_combo = QComboBox()
-        self.scale_combo.addItems(["Linear", "Logarithmic", "Reciprocal"])
-        layout.addRow("Scale Type:", self.scale_combo)
+        widgets['scale'] = QComboBox()
+        widgets['scale'].addItems(["Linear", "Logarithmic", "Reciprocal"])
+        layout.addRow("Scale Type:", widgets['scale'])
         
         # Axis Line Color
-        line_color_layout = QHBoxLayout()
-        self.btn_line_color = QPushButton("Select Color")
-        self.lbl_line_preview = QLabel("   ")
-        self.lbl_line_preview.setFixedSize(20, 20)
-        self.btn_line_color.clicked.connect(lambda: self.choose_color("line"))
-        line_color_layout.addWidget(self.btn_line_color)
-        line_color_layout.addWidget(self.lbl_line_preview)
-        layout.addRow("Axis Line Color:", line_color_layout)
-        self.col_line = QColor("black")
+        line_col_layout = QHBoxLayout()
+        widgets['line_color_btn'] = QPushButton("Select Color")
+        widgets['line_color_preview'] = QLabel("   ")
+        widgets['line_color_preview'].setFixedSize(20, 20)
+        widgets['line_color_val'] = QColor("black")
+        widgets['line_color_btn'].clicked.connect(lambda: self.choose_color(widgets['line_color_val'], widgets['line_color_preview']))
+        line_col_layout.addWidget(widgets['line_color_btn'])
+        line_col_layout.addWidget(widgets['line_color_preview'])
+        layout.addRow("Axis Line Color:", line_col_layout)
 
-        # Ticks (Interval based)
-        ticks_layout = QHBoxLayout()
-        self.major_interval = QDoubleSpinBox()
-        self.major_interval.setRange(0, 1e9)
-        self.major_interval.setDecimals(4)
-        self.major_interval.setSpecialValueText("Auto") # 0 = Auto
+        # Line Width
+        widgets['line_width'] = QSpinBox()
+        widgets['line_width'].setRange(0, 10)
+        widgets['line_width'].setValue(1)
+        layout.addRow("Line Width:", widgets['line_width'])
+
+        # Tick Labels Styling
+        labels_layout = QHBoxLayout()
+        widgets['tick_size'] = QSpinBox()
+        widgets['tick_size'].setRange(5, 72)
+        widgets['tick_size'].setValue(10)
         
-        self.minor_interval = QDoubleSpinBox()
-        self.minor_interval.setRange(0, 1e9)
-        self.minor_interval.setDecimals(4)
-        self.minor_interval.setSpecialValueText("Auto")
+        widgets['tick_color_btn'] = QPushButton("Color")
+        widgets['tick_color_preview'] = QLabel("   ")
+        widgets['tick_color_preview'].setFixedSize(20, 20)
+        widgets['tick_color_val'] = QColor("black")
+        widgets['tick_color_btn'].clicked.connect(lambda: self.choose_color(widgets['tick_color_val'], widgets['tick_color_preview']))
+        
+        labels_layout.addWidget(QLabel("Size:"))
+        labels_layout.addWidget(widgets['tick_size'])
+        labels_layout.addWidget(widgets['tick_color_btn'])
+        labels_layout.addWidget(widgets['tick_color_preview'])
+        layout.addRow("Tick Labels:", labels_layout)
+
+        # Ticks
+        ticks_layout = QHBoxLayout()
+        widgets['major_interval'] = QDoubleSpinBox()
+        widgets['major_interval'].setRange(0, 1e9)
+        widgets['major_interval'].setDecimals(4)
+        widgets['major_interval'].setSpecialValueText("Auto")
+        widgets['minor_interval'] = QDoubleSpinBox()
+        widgets['minor_interval'].setRange(0, 1e9)
+        widgets['minor_interval'].setDecimals(4)
+        widgets['minor_interval'].setSpecialValueText("Auto")
         
         ticks_layout.addWidget(QLabel("Major Interval:"))
-        ticks_layout.addWidget(self.major_interval)
+        ticks_layout.addWidget(widgets['major_interval'])
         ticks_layout.addWidget(QLabel("Minor Interval:"))
-        ticks_layout.addWidget(self.minor_interval)
+        ticks_layout.addWidget(widgets['minor_interval'])
         layout.addRow("Ticks (Distance):", ticks_layout)
         
-        # Framing
-        self.frame_check = QCheckBox("Show Frame (Top/Right Axes)")
-        layout.addRow("Frame:", self.frame_check)
+        return widgets
+
+    def setup_grid_tab(self, parent_widget):
+        layout = QVBoxLayout(parent_widget)
+        widgets = {}
         
-    def setup_grid_tab(self):
-        layout = QVBoxLayout(self.tab_grid)
-        
-        # X Axis Grid Group
-        group_x = QGroupBox("X-Axis Grid")
+        # X Grid
+        group_x = QGroupBox("X-Axis Grid (Vertical Lines)")
         form_x = QFormLayout(group_x)
-        self.grid_x_check = QCheckBox("Show Vertical Grid")
-        form_x.addRow(self.grid_x_check)
+        widgets['x_show'] = QCheckBox("Show")
+        form_x.addRow(widgets['x_show'])
         
-        # Color X
         col_x_layout = QHBoxLayout()
-        self.btn_grid_x_color = QPushButton("Select Color")
-        self.lbl_grid_x_preview = QLabel("   ")
-        self.lbl_grid_x_preview.setFixedSize(20, 20)
-        self.btn_grid_x_color.clicked.connect(lambda: self.choose_color("grid_x"))
-        col_x_layout.addWidget(self.btn_grid_x_color)
-        col_x_layout.addWidget(self.lbl_grid_x_preview)
-        form_x.addRow("Grid Color:", col_x_layout)
-        self.col_grid_x = QColor("gray")
+        widgets['x_color_btn'] = QPushButton("Select Color")
+        widgets['x_color_preview'] = QLabel("   ")
+        widgets['x_color_preview'].setFixedSize(20, 20)
+        widgets['x_color_val'] = QColor("gray")
+        widgets['x_color_btn'].clicked.connect(lambda: self.choose_color(widgets['x_color_val'], widgets['x_color_preview']))
+        col_x_layout.addWidget(widgets['x_color_btn'])
+        col_x_layout.addWidget(widgets['x_color_preview'])
+        form_x.addRow("Color:", col_x_layout)
         
-        # Transparency X
-        self.trans_x_spin = QSpinBox()
-        self.trans_x_spin.setRange(0, 100)
-        self.trans_x_spin.setSuffix("%")
-        self.trans_x_spin.setValue(50)
-        form_x.addRow("Transparency:", self.trans_x_spin)
-        
+        widgets['x_alpha'] = QSpinBox()
+        widgets['x_alpha'].setRange(0, 100)
+        widgets['x_alpha'].setSuffix("%")
+        form_x.addRow("Transparency:", widgets['x_alpha'])
         layout.addWidget(group_x)
-
-        # Y Axis Grid Group
-        group_y = QGroupBox("Y-Axis Grid")
+        
+        # Y Grid
+        group_y = QGroupBox("Y-Axis Grid (Horizontal Lines)")
         form_y = QFormLayout(group_y)
-        self.grid_y_check = QCheckBox("Show Horizontal Grid")
-        form_y.addRow(self.grid_y_check)
+        widgets['y_show'] = QCheckBox("Show")
+        form_y.addRow(widgets['y_show'])
         
-        # Color Y
         col_y_layout = QHBoxLayout()
-        self.btn_grid_y_color = QPushButton("Select Color")
-        self.lbl_grid_y_preview = QLabel("   ")
-        self.lbl_grid_y_preview.setFixedSize(20, 20)
-        self.btn_grid_y_color.clicked.connect(lambda: self.choose_color("grid_y"))
-        col_y_layout.addWidget(self.btn_grid_y_color)
-        col_y_layout.addWidget(self.lbl_grid_y_preview)
-        form_y.addRow("Grid Color:", col_y_layout)
-        self.col_grid_y = QColor("gray")
-
-        # Transparency Y
-        self.trans_y_spin = QSpinBox()
-        self.trans_y_spin.setRange(0, 100)
-        self.trans_y_spin.setSuffix("%")
-        self.trans_y_spin.setValue(50)
-        form_y.addRow("Transparency:", self.trans_y_spin)
+        widgets['y_color_btn'] = QPushButton("Select Color")
+        widgets['y_color_preview'] = QLabel("   ")
+        widgets['y_color_preview'].setFixedSize(20, 20)
+        widgets['y_color_val'] = QColor("gray")
+        widgets['y_color_btn'].clicked.connect(lambda: self.choose_color(widgets['y_color_val'], widgets['y_color_preview']))
+        col_y_layout.addWidget(widgets['y_color_btn'])
+        col_y_layout.addWidget(widgets['y_color_preview'])
+        form_y.addRow("Color:", col_y_layout)
         
+        widgets['y_alpha'] = QSpinBox()
+        widgets['y_alpha'].setRange(0, 100)
+        widgets['y_alpha'].setSuffix("%")
+        form_y.addRow("Transparency:", widgets['y_alpha'])
         layout.addWidget(group_y)
+        
         layout.addStretch()
+        return widgets
 
-    def load_settings(self, s):
-        # Text
-        self.label_edit.setText(s.get('label', ''))
-        self.font_combo.setCurrentText(s.get('font_family', 'Segoe UI'))
-        self.font_size.setValue(s.get('font_size', 10))
-        self.bold_check.setChecked(s.get('bold', False))
-        
-        self.col_title = QColor(s.get('title_color', 'black'))
-        self.update_color_preview(self.lbl_title_preview, self.col_title)
-        
-        # Line
-        self.min_spin.setValue(s.get('min', 0.0))
-        self.max_spin.setValue(s.get('max', 1.0))
-        self.scale_combo.setCurrentIndex(1 if s.get('log', False) else 0)
-        
-        self.col_line = QColor(s.get('line_color', 'black'))
-        self.update_color_preview(self.lbl_line_preview, self.col_line)
-        
-        # Ticks (Interval)
-        self.major_interval.setValue(s.get('major_interval', 0.0))
-        self.minor_interval.setValue(s.get('minor_interval', 0.0))
-        self.frame_check.setChecked(s.get('show_frame', False))
-        
-        # Grid X
-        self.grid_x_check.setChecked(s.get('grid_x_show', False))
-        self.col_grid_x = QColor(s.get('grid_x_color', 'gray'))
-        self.trans_x_spin.setValue(s.get('grid_x_transparency', 50))
-        self.update_color_preview(self.lbl_grid_x_preview, self.col_grid_x)
-        
-        # Grid Y
-        self.grid_y_check.setChecked(s.get('grid_y_show', False))
-        self.col_grid_y = QColor(s.get('grid_y_color', 'gray'))
-        self.trans_y_spin.setValue(s.get('grid_y_transparency', 50))
-        self.update_color_preview(self.lbl_grid_y_preview, self.col_grid_y)
+    def setup_frame_tab(self, parent_widget):
+        layout = QFormLayout(parent_widget)
+        widgets = {}
+        widgets['show_frame'] = QCheckBox("Show Top & Right Axis Frame")
+        layout.addRow(widgets['show_frame'])
+        layout.addRow(QLabel("(Frame inherits style from Horizontal/Vertical axes)"))
+        return widgets
 
     def update_color_preview(self, label, color):
         label.setStyleSheet(f"background-color: {color.name()}; border: 1px solid gray;")
 
-    def choose_color(self, target):
-        initial = {
-            "title": self.col_title,
-            "line": self.col_line,
-            "grid_x": self.col_grid_x,
-            "grid_y": self.col_grid_y
-        }[target]
-        
-        c = QColorDialog.getColor(initial, self, f"Select Color")
+    def choose_color(self, color_store, preview_label):
+        c = QColorDialog.getColor(color_store, self, "Select Color")
         if c.isValid():
-            if target == "title":
-                self.col_title = c
-                self.update_color_preview(self.lbl_title_preview, c)
-            elif target == "line":
-                self.col_line = c
-                self.update_color_preview(self.lbl_line_preview, c)
-            elif target == "grid_x":
-                self.col_grid_x = c
-                self.update_color_preview(self.lbl_grid_x_preview, c)
-            elif target == "grid_y":
-                self.col_grid_y = c
-                self.update_color_preview(self.lbl_grid_y_preview, c)
+            color_store.setNamedColor(c.name()) 
+            self.update_color_preview(preview_label, c)
+            preview_label.setProperty("selected_color", c)
+
+    def load_values(self):
+        s = self.settings
+        
+        # Helper to load axis
+        def load_axis(widgets, key):
+             start = s.get(key, {})
+             widgets['label'].setText(start.get('label', ''))
+             widgets['font_family'].setCurrentText(start.get('font_family', 'Segoe UI'))
+             widgets['font_size'].setValue(start.get('font_size', 10))
+             widgets['bold'].setChecked(start.get('bold', False))
+             
+             c_title = QColor(start.get('title_color', 'black'))
+             widgets['title_color_preview'].setProperty("selected_color", c_title)
+             self.update_color_preview(widgets['title_color_preview'], c_title)
+             
+             widgets['min'].setValue(start.get('min', 0.0))
+             widgets['max'].setValue(start.get('max', 1.0))
+             widgets['scale'].setCurrentIndex(1 if start.get('log', False) else 0)
+             
+             c_line = QColor(start.get('line_color', 'black'))
+             widgets['line_color_preview'].setProperty("selected_color", c_line)
+             self.update_color_preview(widgets['line_color_preview'], c_line)
+             widgets['line_width'].setValue(start.get('line_width', 1))
+             
+             widgets['tick_size'].setValue(start.get('tick_label_size', 9))
+             c_tick = QColor(start.get('tick_label_color', 'black'))
+             widgets['tick_color_preview'].setProperty("selected_color", c_tick)
+             self.update_color_preview(widgets['tick_color_preview'], c_tick)
+             
+             widgets['major_interval'].setValue(start.get('major_interval', 0.0))
+             widgets['minor_interval'].setValue(start.get('minor_interval', 0.0))
+
+        load_axis(self.widgets_x, 'bottom')
+        load_axis(self.widgets_y, 'left')
+        
+        # Grid
+        g = s.get('grid', {})
+        self.widgets_grid['x_show'].setChecked(g.get('x_show', False))
+        c_gx = QColor(g.get('x_color', 'gray'))
+        self.widgets_grid['x_color_preview'].setProperty("selected_color", c_gx)
+        self.update_color_preview(self.widgets_grid['x_color_preview'], c_gx)
+        self.widgets_grid['x_alpha'].setValue(g.get('x_transparency', 50))
+        
+        self.widgets_grid['y_show'].setChecked(g.get('y_show', False))
+        c_gy = QColor(g.get('y_color', 'gray'))
+        self.widgets_grid['y_color_preview'].setProperty("selected_color", c_gy)
+        self.update_color_preview(self.widgets_grid['y_color_preview'], c_gy)
+        self.widgets_grid['y_alpha'].setValue(g.get('y_transparency', 50))
+        
+        # Frame
+        f = s.get('frame', {})
+        self.widgets_frame['show_frame'].setChecked(f.get('show', False))
 
     def get_settings(self):
-        return {
-            "label": self.label_edit.text(),
-            "font_family": self.font_combo.currentFont().family(),
-            "font_size": self.font_size.value(),
-            "bold": self.bold_check.isChecked(),
-            "title_color": self.col_title.name(),
-            "line_color": self.col_line.name(),
-            "min": self.min_spin.value(),
-            "max": self.max_spin.value(),
-            "log": self.scale_combo.currentIndex() == 1,
-            "major_interval": self.major_interval.value(),
-            "minor_interval": self.minor_interval.value(),
-            "show_frame": self.frame_check.isChecked(),
-            # Grid Stats
-            "grid_x_show": self.grid_x_check.isChecked(),
-            "grid_x_color": self.col_grid_x.name(),
-            "grid_x_transparency": self.trans_x_spin.value(),
-            "grid_y_show": self.grid_y_check.isChecked(),
-            "grid_y_color": self.col_grid_y.name(),
-            "grid_y_transparency": self.trans_y_spin.value()
+        s = {}
+        
+        def get_axis(widgets):
+            return {
+                'label': widgets['label'].text(),
+                'font_family': widgets['font_family'].currentFont().family(),
+                'font_size': widgets['font_size'].value(),
+                'bold': widgets['bold'].isChecked(),
+                'title_color': widgets['title_color_preview'].property("selected_color").name(),
+                'min': widgets['min'].value(),
+                'max': widgets['max'].value(),
+                'log': widgets['scale'].currentIndex() == 1,
+                'line_color': widgets['line_color_preview'].property("selected_color").name(),
+                'line_width': widgets['line_width'].value(),
+                'tick_label_size': widgets['tick_size'].value(),
+                'tick_label_color': widgets['tick_color_preview'].property("selected_color").name(),
+                'major_interval': widgets['major_interval'].value(),
+                'minor_interval': widgets['minor_interval'].value()
+            }
+            
+        s['bottom'] = get_axis(self.widgets_x)
+        s['left'] = get_axis(self.widgets_y)
+        
+        s['grid'] = {
+            'x_show': self.widgets_grid['x_show'].isChecked(),
+            'x_color': self.widgets_grid['x_color_preview'].property("selected_color").name(),
+            'x_transparency': self.widgets_grid['x_alpha'].value(),
+            'y_show': self.widgets_grid['y_show'].isChecked(),
+            'y_color': self.widgets_grid['y_color_preview'].property("selected_color").name(),
+            'y_transparency': self.widgets_grid['y_alpha'].value()
         }
+        
+        s['frame'] = {
+            'show': self.widgets_frame['show_frame'].isChecked()
+        }
+        return s
 
     def on_apply(self):
         self.apply_clicked.emit(self.get_settings())
-        # Do not close

@@ -158,8 +158,9 @@ class ScientificSheet(QTableWidget):
         
         # Metadata Retrieval
         def get_meta(r, c):
-             item = self.item(r, c)
-             return item.text() if item else ""
+            item = self.item(r, c)
+            print(item)
+            return item.text() if item else ""
 
         x_name = get_meta(0, x_col)
         x_unit = get_meta(1, x_col)
