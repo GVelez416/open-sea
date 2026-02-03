@@ -65,8 +65,23 @@ class PlotWindow(QWidget):
             },
             'frame': {
                 'show': False
+            },
+            'theme': {
+                'theme_name': 'Default',
+                'manual_colors': [],
+                'manual_styles': [], # List of strings: Solid, Dashed, Dotted, etc.
+                'manual_alphas': []  # List of integers 0-100
+            },
+            'error_bars': {
+                'show': True,
+                'thickness': 1.0,
+                'cap_size': 0,
+                'manual_colors': []
             }
         }
+        
+        self.last_datasets = None
+        self.last_plot_type = "line"
         
         # Initial Apply
         self.axis_bottom.setPen(pg.mkPen('k', width=1))
@@ -106,7 +121,11 @@ class PlotWindow(QWidget):
         """
         Applies settings using standard API (Safe Mode).
         """
-        self.plot_settings = settings
+        if settings != self.plot_settings:
+            self.plot_settings = settings
+            if self.last_datasets:
+                self.update_plot(self.last_datasets, self.last_plot_type)
+        
         plot_item = self.plot_widget.plotItem
         
         # --- Axis Helper ---
@@ -218,74 +237,155 @@ class PlotWindow(QWidget):
             plot_item.showAxis('top', False)
             plot_item.showAxis('right', False)
 
-    def update_plot(self, data_x, data_y, plot_type="line", x_err=None, y_err=None, x_label="", y_label=""):
+    def open_theme_settings(self, series_labels):
+        """
+        Opens the Series/Theme configuration dialog.
+        """
+        from gui.dialogs import SeriesThemeDialog
+        
+        # We pass only the theme sub-dictionary
+        dialog = SeriesThemeDialog(self.plot_settings['theme'], series_labels, parent=self)
+        dialog.apply_clicked.connect(self.apply_theme_settings)
+        
+        if dialog.exec():
+            self.apply_theme_settings(dialog.get_settings())
+
+    def apply_theme_settings(self, theme_settings):
+        """
+        Applies a list of colors or a theme to the current plot.
+        """
+        self.plot_settings['theme'] = theme_settings
+        if self.last_datasets:
+            self.update_plot(self.last_datasets, self.last_plot_type)
+
+    def open_error_bar_settings(self, series_labels):
+        """
+        Opens the Error Bar configuration dialog.
+        """
+        from gui.dialogs import ErrorBarSettingsDialog
+        
+        dialog = ErrorBarSettingsDialog(self.plot_settings['error_bars'], series_labels, parent=self)
+        dialog.apply_clicked.connect(self.apply_error_bar_settings)
+        
+        if dialog.exec():
+            self.apply_error_bar_settings(dialog.get_settings())
+
+    def apply_error_bar_settings(self, error_settings):
+        """
+        Applies error bar visual settings.
+        """
+        self.plot_settings['error_bars'] = error_settings
+        if self.last_datasets:
+            self.update_plot(self.last_datasets, self.last_plot_type)
+
+    def update_plot(self, datasets, plot_type="line"):
+        # Cache for live apply
+        self.last_datasets = datasets
+        self.last_plot_type = plot_type
+        
         try:
             self.plot_widget.clear()
-            if not data_x or not data_y:
+            if not datasets:
                 return
     
-            # Auto-Set Labels from Data (if currently empty/default)
-            if not self.plot_settings['bottom']['label'] and x_label:
-                 self.plot_settings['bottom']['label'] = x_label
-                 
-            if not self.plot_settings['left']['label'] and y_label:
-                 self.plot_settings['left']['label'] = y_label
-                 
-            # Apply these changes (this will render the titles)
-            self.apply_plot_settings(self.plot_settings)
+            # Color Source Logic
+            theme = self.plot_settings.get('theme', {})
+            manual_colors = theme.get('manual_colors', [])
+            manual_styles = theme.get('manual_styles', [])
+            manual_alphas = theme.get('manual_alphas', [])
+            
+            # Default Palette Fallback
+            default_palette = ['b', '#FF8C00', '#228B22', '#B22222', '#4B0082']
+            
+            # Style Mapping
+            style_map = {
+                "Solid": Qt.PenStyle.SolidLine,
+                "Dashed": Qt.PenStyle.DashLine,
+                "Dotted": Qt.PenStyle.DotLine,
+                "Dash-Dot": Qt.PenStyle.DashDotLine
+            }
+            
+            for i, (data_x, data_y, x_err, y_err, x_label, y_label) in enumerate(datasets):
+                # 1. Color and Alpha Logic
+                if i < len(manual_colors):
+                    color_base = QColor(manual_colors[i])
+                else:
+                    color_base = QColor(default_palette[i % len(default_palette)])
+                
+                alpha = manual_alphas[i] if i < len(manual_alphas) else 100
+                color_base.setAlpha(int(alpha / 100.0 * 255))
+                
+                # 2. Style Logic
+                style_str = manual_styles[i] if i < len(manual_styles) else "Solid"
+                pen_style = style_map.get(style_str, Qt.PenStyle.SolidLine)
+                
+                # Auto-Set Labels from the FIRST dataset (if currently empty)
+                if i == 0:
+                    if not self.plot_settings['bottom']['label'] and x_label:
+                         self.plot_settings['bottom']['label'] = x_label
+                    if not self.plot_settings['left']['label'] and y_label:
+                         self.plot_settings['left']['label'] = y_label
+                    self.apply_plot_settings(self.plot_settings)
     
-            x = np.array(data_x)
-            y = np.array(data_y)
+                x = np.array(data_x)
+                y = np.array(data_y)
     
-            if plot_type == "line":
-                self.plot_widget.plot(x, y, pen=pg.mkPen('b', width=2))
-            elif plot_type == "scatter":
-                self.plot_widget.plot(x, y, pen=None, symbol='o', symbolBrush='b', symbolSize=8)
+                if plot_type == "line":
+                    self.plot_widget.plot(x, y, pen=pg.mkPen(color_base, width=2, style=pen_style))
+                elif plot_type == "scatter":
+                    self.plot_widget.plot(x, y, pen=None, symbol='o', symbolBrush=color_base, symbolSize=8)
                 
-            # Error Bars with Log Logic
-            if x_err is not None or y_err is not None:
-                kwargs = {'x': x, 'y': y}
-                
-                # Check Log Mode
-                is_log_x = self.plot_settings['bottom']['log']
-                is_log_y = self.plot_settings['left']['log']
-                
-                if is_log_y and y_err is not None:
-                    # Transform Y Error for Log Scale
-                    y_arr = np.array(y)
-                    y_err_arr = np.array(y_err)
+                # Error Bars with Log Logic
+                eb_settings = self.plot_settings.get('error_bars', {})
+                if eb_settings.get('show', True) and (x_err is not None or y_err is not None):
+                    kwargs = {'x': x, 'y': y}
                     
-                    # Log requires positive values
-                    # We assume data is valid or user handles it. 
+                    # 1. Color Logic (Manual override or series match color_base)
+                    err_manual_colors = eb_settings.get('manual_colors', [])
+                    if i < len(err_manual_colors) and err_manual_colors[i] != "auto":
+                        err_color = QColor(err_manual_colors[i])
+                        # Respect the alpha of the series if it was manually set? 
+                        # User didn't specify, but let's stick to the manual err_color's natural alpha.
+                    else:
+                        err_color = color_base # Use the transparent series color
+
+                    # 2. Visual Style
+                    eb_pen = pg.mkPen(color=err_color, width=eb_settings.get('thickness', 1))
+                    eb_beam = eb_settings.get('cap_size', 0.0)
                     
-                    log_y = np.log10(y_arr)
+                    # Check Log Mode
+                    is_log_x = self.plot_settings['bottom']['log']
+                    is_log_y = self.plot_settings['left']['log']
                     
-                    # Top Bar Length (in log coords)
-                    # top = log(y + err) - log(y)
-                    top_val = y_arr + y_err_arr
-                    top_len = np.log10(top_val) - log_y
+                    if is_log_y and y_err is not None:
+                        # Transform Y Error for Log Scale
+                        y_arr = np.array(y)
+                        y_err_arr = np.array(y_err)
+                        log_y = np.log10(y_arr)
+                        
+                        top_val = y_arr + y_err_arr
+                        top_len = np.log10(top_val) - log_y
+                        
+                        bottom_val = y_arr - y_err_arr
+                        bottom_val = np.maximum(bottom_val, 1e-10) 
+                        bottom_len = log_y - np.log10(bottom_val)
+                        
+                        kwargs['top'] = top_len
+                        kwargs['bottom'] = bottom_len
+                        kwargs['y'] = log_y 
+                        
+                    elif y_err is not None:
+                         kwargs['height'] = np.array(y_err) * 2
+        
+                    if is_log_x and x_err is not None:
+                        # Standard width for now
+                        kwargs['width'] = np.array(x_err) * 2
+                    elif x_err is not None:
+                        kwargs['width'] = np.array(x_err) * 2
                     
-                    # Bottom Bar Length
-                    # bottom = log(y) - log(y - err)
-                    bottom_val = y_arr - y_err_arr
-                    bottom_val = np.maximum(bottom_val, 1e-10) # Clip
-                    bottom_len = log_y - np.log10(bottom_val)
-                    
-                    kwargs['top'] = top_len
-                    kwargs['bottom'] = bottom_len
-                    kwargs['y'] = log_y # Must pass log coordinates for Y
-                    
-                elif y_err is not None:
-                     kwargs['height'] = np.array(y_err) * 2
-    
-                if is_log_x and x_err is not None:
-                    # Similar logic for X if needed, for now standard width for linear
-                    if x_err: kwargs['width'] = np.array(x_err) * 2
-                elif x_err is not None:
-                    kwargs['width'] = np.array(x_err) * 2
-                
-                err = pg.ErrorBarItem(**kwargs, pen={'color': 'k', 'width': 1})
-                self.plot_widget.addItem(err)
+                    # Note: beam in ErrorBarItem is the cap width
+                    err = pg.ErrorBarItem(**kwargs, pen=eb_pen, beam=eb_beam)
+                    self.plot_widget.addItem(err)
     
             self.plot_widget.plotItem.enableAutoRange()
         except Exception as e:

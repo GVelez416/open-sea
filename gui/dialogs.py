@@ -324,3 +324,305 @@ class PlotConfigurationDialog(QDialog):
 
     def on_apply(self):
         self.apply_clicked.emit(self.get_settings())
+
+class SeriesThemeDialog(QDialog):
+    """
+    Dialog to select a global color theme or manually set colors for each series.
+    """
+    apply_clicked = pyqtSignal(dict)
+
+    def __init__(self, current_settings, series_labels, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Plot Themes & Series Colors")
+        self.resize(500, 400)
+        
+        self.settings = current_settings.copy()
+        self.series_labels = series_labels # List of (x_label, y_label) tuples
+        
+        # Define Palettes
+        self.palettes = {
+            "Default": ['#0000FF', '#FF8C00', '#228B22', '#B22222', '#4B0082'],
+            "Vibrant": ['#E41A1C', '#377EB8', '#4DAF4A', '#984EA3', '#FF7F00'],
+            "Warm Autumn Glow": ['#003049','#D62828','#F77F00','#FCBF49','#EAE2B7'],
+            "Open SEA": ['#1f77b4', '#17becf', '#9edae5', '#000080', '#4169e1'],
+            "Pastel": ['#FBB4AE', '#B3CDE3', '#CCEBC5', '#DECBE4', '#FED9A6'],
+            "Colorblind Safe": ['#0173B2', '#DE8F05', '#029E73', '#D55E00', '#CC78BC'],
+            "Gray scale": ['#000000','#333333', '#666666', '#999999', '#CCCCCC'], 
+            "Qualitative": ['#cecece', '#a559aa', '#59a89c','#f0c571', '#082a54'],
+            "Divergent": ['#2066a8','#8ec1da', '#cdelec','#ededed','#f6d6c2','#d47264','#ae282c'],
+            "Sequential": ['#b5d1ae', '#80ae9a','#568b87','#326b77','#1b485e','#122740'],
+        }
+
+        self.init_ui()
+        self.load_settings()
+
+    def init_ui(self):
+        layout = QVBoxLayout(self)
+        
+        # --- Theme Selection ---
+        theme_group = QGroupBox("Global Color Theme")
+        theme_layout = QFormLayout(theme_group)
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems(list(self.palettes.keys()))
+        self.theme_combo.currentTextChanged.connect(self.on_theme_changed)
+        theme_layout.addRow("Palette:", self.theme_combo)
+        layout.addWidget(theme_group)
+        
+        # --- Manual Colors ---
+        manual_group = QGroupBox("Series Individual Colors")
+        self.series_layout = QFormLayout(manual_group)
+        self.manual_widgets = []
+        
+        # Create a scroll area if there are many series
+        from PyQt6.QtWidgets import QScrollArea
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        container.setLayout(self.series_layout)
+        scroll.setWidget(container)
+        layout.addWidget(manual_group)
+        layout.addWidget(scroll)
+
+        # Buttons
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
+                                           QDialogButtonBox.StandardButton.Cancel | 
+                                           QDialogButtonBox.StandardButton.Apply)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        self.button_box.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self.on_apply_clicked)
+        layout.addWidget(self.button_box)
+
+    def load_settings(self):
+        theme_name = self.settings.get('theme_name', 'Default')
+        if theme_name in self.palettes:
+             self.theme_combo.setCurrentText(theme_name)
+        
+        self.update_series_list()
+
+    def update_series_list(self):
+        # Clear existing
+        for i in reversed(range(self.series_layout.count())): 
+            self.series_layout.itemAt(i).widget().setParent(None)
+        self.manual_widgets = []
+        
+        manual_colors = self.settings.get('manual_colors', [])
+        manual_styles = self.settings.get('manual_styles', [])
+        manual_alphas = self.settings.get('manual_alphas', [])
+        current_palette = self.palettes.get(self.theme_combo.currentText(), self.palettes["Open SEA"])
+        
+        for i, (lx, ly) in enumerate(self.series_labels):
+            label = QLabel(f"S{i+1}: {ly}")
+            label.setToolTip(f"X: {lx}")
+            
+            # --- Color Pick ---
+            color_btn = QPushButton("Color")
+            color_preview = QLabel("   ")
+            color_preview.setFixedSize(24, 24)
+            color_val = QColor(manual_colors[i] if i < len(manual_colors) else current_palette[i % len(current_palette)])
+            self.update_color_preview(color_preview, color_val)
+            color_btn.clicked.connect(lambda checked, c_val=color_val, c_prev=color_preview: self.choose_color(c_val, c_prev))
+            
+            # --- Style Pick ---
+            style_combo = QComboBox()
+            style_combo.addItems(["Solid", "Dashed", "Dotted", "Dash-Dot"])
+            style_val = manual_styles[i] if i < len(manual_styles) else "Solid"
+            style_combo.setCurrentText(style_val)
+            
+            # --- Alpha Pick ---
+            alpha_sb = QSpinBox()
+            alpha_sb.setRange(0, 100)
+            alpha_sb.setSuffix("%")
+            alpha_val = manual_alphas[i] if i < len(manual_alphas) else 100
+            alpha_sb.setValue(alpha_val)
+
+            row_layout = QHBoxLayout()
+            row_layout.addWidget(color_btn)
+            row_layout.addWidget(color_preview)
+            row_layout.addWidget(QLabel("Style:"))
+            row_layout.addWidget(style_combo)
+            row_layout.addWidget(QLabel("Opacity:"))
+            row_layout.addWidget(alpha_sb)
+            
+            self.series_layout.addRow(label, row_layout)
+            self.manual_widgets.append({
+                'preview': color_preview,
+                'style': style_combo,
+                'alpha': alpha_sb
+            })
+
+    def update_color_preview(self, label, color):
+        label.setStyleSheet(f"background-color: {color.name()}; border: 1px solid gray;")
+        label.setProperty("selected_color", color)
+
+    def choose_color(self, color_store, preview_label):
+        c = QColorDialog.getColor(color_store, self, "Select Series Color")
+        if c.isValid():
+            self.update_color_preview(preview_label, c)
+
+    def on_theme_changed(self, theme_name):
+        palette = self.palettes.get(theme_name)
+        for i, widgets in enumerate(self.manual_widgets):
+             color = QColor(palette[i % len(palette)])
+             self.update_color_preview(widgets['preview'], color)
+
+    def get_settings(self):
+        colors = []
+        styles = []
+        alphas = []
+        for w in self.manual_widgets:
+            colors.append(w['preview'].property("selected_color").name())
+            styles.append(w['style'].currentText())
+            alphas.append(w['alpha'].value())
+            
+        return {
+            'theme_name': self.theme_combo.currentText(),
+            'manual_colors': colors,
+            'manual_styles': styles,
+            'manual_alphas': alphas
+        }
+
+    def on_apply_clicked(self):
+        self.apply_clicked.emit(self.get_settings())
+
+class ErrorBarSettingsDialog(QDialog):
+    """
+    Dialog to configure error bar visibility, thickness, caps, and colors.
+    """
+    apply_clicked = pyqtSignal(dict)
+
+    def __init__(self, current_settings, series_labels, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Error Bar Settings")
+        self.resize(400, 500)
+        
+        self.settings = current_settings.copy()
+        self.series_labels = series_labels # List of (x_label, y_label) tuples
+        
+        self.init_ui()
+        self.load_settings()
+
+    def init_ui(self):
+        layout = QVBoxLayout(self)
+        
+        # --- Global Settings ---
+        global_group = QGroupBox("Global Settings")
+        global_layout = QFormLayout(global_group)
+        
+        self.show_cb = QCheckBox("Show Error Bars")
+        global_layout.addRow(self.show_cb)
+        
+        self.thickness_sb = QDoubleSpinBox()
+        self.thickness_sb.setRange(0.1, 10.0)
+        self.thickness_sb.setSingleStep(0.1)
+        global_layout.addRow("Line Thickness:", self.thickness_sb)
+        
+        self.cap_sb = QDoubleSpinBox()
+        self.cap_sb.setRange(0.0, 50.0)
+        self.cap_sb.setSingleStep(0.1)
+        global_layout.addRow("Cap Width (px):", self.cap_sb)
+        
+        layout.addWidget(global_group)
+        
+        # --- Individual Colors ---
+        manual_group = QGroupBox("Series Error Colors")
+        self.series_layout = QFormLayout(manual_group)
+        self.manual_widgets = []
+        
+        from PyQt6.QtWidgets import QScrollArea
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        container.setLayout(self.series_layout)
+        scroll.setWidget(container)
+        layout.addWidget(manual_group)
+        layout.addWidget(scroll)
+
+        # Buttons
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
+                                           QDialogButtonBox.StandardButton.Cancel | 
+                                           QDialogButtonBox.StandardButton.Apply)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        self.button_box.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self.on_apply_clicked)
+        layout.addWidget(self.button_box)
+
+    def load_settings(self):
+        self.show_cb.setChecked(self.settings.get('show', True))
+        self.thickness_sb.setValue(self.settings.get('thickness', 1.0))
+        self.cap_sb.setValue(self.settings.get('cap_size', 0))
+        
+        self.update_series_list()
+
+    def update_series_list(self):
+        # Clear existing
+        for i in reversed(range(self.series_layout.count())): 
+            self.series_layout.itemAt(i).widget().setParent(None)
+        self.manual_widgets = []
+        
+        manual_colors = self.settings.get('manual_colors', [])
+        
+        for i, (lx, ly) in enumerate(self.series_labels):
+            label = QLabel(f"S{i+1} Errors: {ly}")
+            
+            row_layout = QHBoxLayout()
+            color_btn = QPushButton("Color")
+            color_preview = QLabel("   ")
+            color_preview.setFixedSize(24, 24)
+            
+            # Default behavior is to match series color (represented by empty string or 'auto')
+            color_str = manual_colors[i] if i < len(manual_colors) else ""
+            
+            if color_str and color_str != "auto":
+                color_val = QColor(color_str)
+            else:
+                color_val = QColor("gray") # Default placeholder if not set
+                color_str = "auto"
+            
+            self.update_color_preview(color_preview, color_val, color_str == "auto")
+            
+            # Reset button to auto-match series color
+            reset_btn = QPushButton("Match Series")
+            reset_btn.clicked.connect(lambda checked, cp=color_preview: self.reset_color(cp))
+            
+            color_btn.clicked.connect(lambda checked, cv=color_val, cp=color_preview: self.choose_color(cv, cp))
+            
+            row_layout.addWidget(color_btn)
+            row_layout.addWidget(reset_btn)
+            row_layout.addWidget(color_preview)
+            
+            self.series_layout.addRow(label, row_layout)
+            self.manual_widgets.append(color_preview)
+
+    def update_color_preview(self, label, color, is_auto=False):
+        if is_auto:
+            label.setStyleSheet("background-color: transparent; border: 1px dashed gray;")
+            label.setText("Auto")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setProperty("selected_color", "auto")
+        else:
+            label.setStyleSheet(f"background-color: {color.name()}; border: 1px solid gray;")
+            label.setText("")
+            label.setProperty("selected_color", color.name())
+
+    def choose_color(self, color_store, preview_label):
+        c = QColorDialog.getColor(color_store, self, "Select Error Bar Color")
+        if c.isValid():
+            self.update_color_preview(preview_label, c, False)
+
+    def reset_color(self, preview_label):
+        self.update_color_preview(preview_label, QColor("gray"), True)
+
+    def get_settings(self):
+        colors = []
+        for widget in self.manual_widgets:
+            colors.append(widget.property("selected_color"))
+            
+        return {
+            'show': self.show_cb.isChecked(),
+            'thickness': self.thickness_sb.value(),
+            'cap_size': self.cap_sb.value(),
+            'manual_colors': colors
+        }
+
+    def on_apply_clicked(self):
+        self.apply_clicked.emit(self.get_settings())

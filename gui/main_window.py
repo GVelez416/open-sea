@@ -30,6 +30,7 @@ class MainWindow(QMainWindow):
 
         # Toolbar
         self.init_toolbar()
+        self.init_visual_toolbar()
 
         # Status Bar
         self.setStatusBar(QStatusBar(self))
@@ -71,6 +72,55 @@ class MainWindow(QMainWindow):
             painter.drawLine(10, 16, 22, 16)
             painter.drawLine(10, 22, 18, 22)
 
+        elif icon_type == "axis":
+            # Drawing axis lines (L-shape)
+            painter.setPen(QPen(QColor("black"), 2))
+            painter.drawLine(6, 6, 6, 26)  # Y-Axis
+            painter.drawLine(6, 26, 26, 26) # X-Axis
+            
+            # Small ticks
+            painter.drawLine(6, 12, 9, 12)
+            painter.drawLine(6, 19, 9, 19)
+            painter.drawLine(12, 26, 12, 23)
+            painter.drawLine(19, 26, 19, 23)
+            
+            # Little label indicators (simplified)
+            painter.setPen(QPen(QColor("blue"), 1))
+            painter.drawText(12, 16, "XY")
+
+        elif icon_type == "palette":
+            # Drawing a simple painter's palette
+            painter.setPen(QColor("black"))
+            painter.setBrush(QColor("#D2B48C")) # Tan color
+            painter.drawEllipse(4, 4, 24, 24)
+            
+            # The "thumb hole"
+            painter.setBrush(Qt.GlobalColor.white)
+            painter.drawEllipse(20, 18, 5, 5)
+            
+            # Paint blobs
+            blobs = [
+                (QColor("red"), 8, 10),
+                (QColor("blue"), 16, 8),
+                (QColor("green"), 20, 14),
+                (QColor("orange"), 10, 20)
+            ]
+            for color, x, y in blobs:
+                painter.setBrush(color)
+                painter.drawEllipse(x, y, 4, 4)
+
+        elif icon_type == "error_bars":
+            # Drawing a vertical line with caps
+            painter.setPen(QPen(QColor("black"), 2))
+            painter.drawLine(16, 6, 16, 26) # Vertical Stem
+            painter.drawLine(10, 6, 22, 6)   # Top Cap
+            painter.drawLine(10, 26, 22, 26) # Bottom Cap
+            
+            # A little blue "series" dot in the middle
+            painter.setBrush(QColor("blue"))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(14, 14, 4, 4)
+
         painter.end()
         return QIcon(pixmap)
 
@@ -101,6 +151,53 @@ class MainWindow(QMainWindow):
         scatter_plot_action.triggered.connect(lambda: self.handle_plot("scatter"))
         toolbar.addAction(scatter_plot_action)
 
+    def init_visual_toolbar(self):
+        v_toolbar = QToolBar("Visual Settings")
+        v_toolbar.setIconSize(QSize(32, 32))
+        self.addToolBar(Qt.ToolBarArea.RightToolBarArea, v_toolbar)
+
+        # Axis Configuration
+        axis_config_action = QAction(self.create_plot_icon("axis"), "Axis Configuration", self)
+        axis_config_action.setStatusTip("Configure axis labels, range, and log scales")
+        axis_config_action.triggered.connect(self.plot_area.open_plot_settings)
+        v_toolbar.addAction(axis_config_action)
+        
+        # Palette / Theme Configuration
+        theme_action = QAction(self.create_plot_icon("palette"), "Plot Themes & Colors", self)
+        theme_action.setStatusTip("Choose color palettes or set manual colors for each series")
+        theme_action.triggered.connect(self.open_theme_dialog)
+        v_toolbar.addAction(theme_action)
+        
+        # Error Bar Configuration
+        error_config_action = QAction(self.create_plot_icon("error_bars"), "Error Bar Settings", self)
+        error_config_action.setStatusTip("Toggle visibility, thickness, caps, and colors of error bars")
+        error_config_action.triggered.connect(self.open_error_dialog)
+        v_toolbar.addAction(error_config_action)
+
+    def open_error_dialog(self):
+        datasets = self.sheet.get_data()
+        series_info = []
+        for _, _, _, _, xl, yl in datasets:
+            series_info.append((xl, yl))
+            
+        self.plot_area.open_error_bar_settings(series_info)
+        
+        if datasets:
+            self.plot_area.update_plot(datasets)
+
+    def open_theme_dialog(self):
+        # We need to get the labels of current series from the sheet to show in the dialog
+        datasets = self.sheet.get_data()
+        series_info = [] # List of (x_label, y_label)
+        for _, _, _, _, xl, yl in datasets:
+            series_info.append((xl, yl))
+            
+        self.plot_area.open_theme_settings(series_info)
+        
+        # Trigger an immediate re-plot to apply colors if data exists
+        if datasets:
+            self.plot_area.update_plot(datasets)
+
     def import_csv(self):
         file_path, _ = QFileDialog.getOpenFileName(self, "Import CSV", "", "CSV Files (*.csv);;All Files (*)")
         if file_path:
@@ -108,14 +205,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Loaded: {os.path.basename(file_path)}")
 
     def handle_plot(self, plot_type):
-        x_data, y_data, x_err, y_err, x_label, y_label = self.sheet.get_data()
+        datasets = self.sheet.get_data()
         
-        if not x_data or not y_data:
+        if not datasets:
             QMessageBox.warning(self, "Incomplete Selection", 
                                "Please designate at least one X and one Y column with numeric data.")
             return
 
-        # Note: We pass errors to update_plot, but we need to update plot_window.py to handle them
-        # For now, we just pass what we have, relying on plot_window to be updated in next step
-        self.plot_area.update_plot(x_data, y_data, plot_type, x_err, y_err, x_label, y_label)
-        self.statusBar().showMessage(f"Generated {plot_type} plot.")
+        # Pass all datasets to the plot area
+        self.plot_area.update_plot(datasets, plot_type)
+        self.statusBar().showMessage(f"Generated {plot_type} plot with {len(datasets)} series.")

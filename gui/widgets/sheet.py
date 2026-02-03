@@ -137,62 +137,86 @@ class ScientificSheet(QTableWidget):
 
     def get_data(self):
         """
-        Returns designated X, Y, xErr, yErr data AND labels.
-        Returns tuple: (x_data, y_data, x_err, y_err, x_label, y_label)
+        Returns a list of datasets for multi-series plotting.
+        Each dataset: (x_data, y_data, x_err, y_err, x_label, y_label)
         """
-        x_col = None
-        y_col = None
-        x_err_col = None
-        y_err_col = None
+        series_definitions = []
+        active_x_col = None
 
-        for col, role in self.column_designations.items():
-            if role == 'X' and x_col is None: x_col = col
-            if role == 'Y' and y_col is None: y_col = col
-            if role == 'xErr' and x_err_col is None: x_err_col = col
-            if role == 'yErr' and y_err_col is None: y_err_col = col
-                
-        if x_col is None or y_col is None:
-            return None, None, None, None, None, None
-            
-        x_data, y_data, x_err, y_err = [], [], [], []
-        
-        # Metadata Retrieval
-        def get_meta(r, c):
-            item = self.item(r, c)
-            print(item)
-            return item.text() if item else ""
-
-        x_name = get_meta(0, x_col)
-        x_unit = get_meta(1, x_col)
-        y_name = get_meta(0, y_col)
-        y_unit = get_meta(1, y_col)
-        
-        x_label = f"{x_name} ({x_unit})" if x_unit else x_name
-        y_label = f"{y_name} ({y_unit})" if y_unit else y_name
-        
-        # Data Retrieval (Start from row 2)
-        for row in range(2, self.rowCount()):
-            def get_val(c):
-                item = self.item(row, c)
-                if item and item.text():
-                    try:
-                        return float(item.text())
-                    except ValueError:
-                        return None
-                return None
-
-            vx = get_val(x_col)
-            vy = get_val(y_col)
-            
-            if vx is not None and vy is not None:
-                x_data.append(vx)
-                y_data.append(vy)
-                
-                if x_err_col is not None:
-                    ve = get_val(x_err_col)
-                    x_err.append(ve if ve is not None else 0.0)
-                if y_err_col is not None:
-                    ve = get_val(y_err_col)
-                    y_err.append(ve if ve is not None else 0.0)
+        # Pass 1: Identify Series Relationships
+        for col in range(self.columnCount()):
+            role = self.column_designations.get(col)
+            if role == 'X':
+                active_x_col = col
+            elif role == 'Y':
+                if active_x_col is not None:
+                    # Check for errors on the column immediately to the right
+                    # "xerr and y err must apply to the column at left of them"
+                    # means error is at i, applies to i-1.
                     
-        return x_data, y_data, (x_err if x_err_col else None), (y_err if y_err_col else None), x_label, y_label
+                    x_err_col = None
+                    if self.column_designations.get(active_x_col + 1) == 'xErr':
+                        x_err_col = active_x_col + 1
+                        
+                    y_err_col = None
+                    if self.column_designations.get(col + 1) == 'yErr':
+                        y_err_col = col + 1
+                        
+                    series_definitions.append({
+                        'x': active_x_col,
+                        'y': col,
+                        'xe': x_err_col,
+                        'ye': y_err_col
+                    })
+
+        if not series_definitions:
+            return []
+
+        all_series_data = []
+        
+        # Pass 2: Extract Data for each series
+        for s in series_definitions:
+            x_data, y_data, x_err, y_err = [], [], [], []
+            
+            # Label Generation
+            def get_full_label(c):
+                name = self.item(0, c).text() if self.item(0, c) else f"Col {c+1}"
+                unit = self.item(1, c).text() if self.item(1, c) else ""
+                return f"{name} ({unit})" if unit else name
+
+            x_label = get_full_label(s['x'])
+            y_label = get_full_label(s['y'])
+
+            for row in range(2, self.rowCount()):
+                def get_val(c):
+                    if c is None: return None
+                    item = self.item(row, c)
+                    if item and item.text():
+                        try:
+                            return float(item.text())
+                        except ValueError:
+                            return None
+                    return None
+
+                vx = get_val(s['x'])
+                vy = get_val(s['y'])
+                
+                if vx is not None and vy is not None:
+                    x_data.append(vx)
+                    y_data.append(vy)
+                    
+                    if s['xe'] is not None:
+                        ve = get_val(s['xe'])
+                        x_err.append(ve if ve is not None else 0.0)
+                    if s['ye'] is not None:
+                        ve = get_val(s['ye'])
+                        y_err.append(ve if ve is not None else 0.0)
+
+            all_series_data.append((
+                x_data, y_data, 
+                (x_err if s['xe'] is not None else None),
+                (y_err if s['ye'] is not None else None),
+                x_label, y_label
+            ))
+
+        return all_series_data
