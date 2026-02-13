@@ -285,7 +285,7 @@ class PlotConfigurationDialog(QDialog):
         self.widgets_frame['show_frame'].setChecked(f.get('show', False))
 
     def get_settings(self):
-        s = {}
+        s = self.settings.copy()
         
         def get_axis(widgets):
             return {
@@ -408,7 +408,7 @@ class SeriesThemeDialog(QDialog):
         manual_colors = self.settings.get('manual_colors', [])
         manual_styles = self.settings.get('manual_styles', [])
         manual_alphas = self.settings.get('manual_alphas', [])
-        current_palette = self.palettes.get(self.theme_combo.currentText(), self.palettes["Open SEA"])
+        current_palette = self.palettes.get(self.theme_combo.currentText(), self.palettes["Default"])
         
         for i, (lx, ly) in enumerate(self.series_labels):
             label = QLabel(f"S{i+1}: {ly}")
@@ -549,7 +549,7 @@ class ErrorBarSettingsDialog(QDialog):
     def load_settings(self):
         self.show_cb.setChecked(self.settings.get('show', True))
         self.thickness_sb.setValue(self.settings.get('thickness', 1.0))
-        self.cap_sb.setValue(self.settings.get('cap_size', 0))
+        self.cap_sb.setValue(self.settings.get('cap_size', 0.0))
         
         self.update_series_list()
 
@@ -626,3 +626,164 @@ class ErrorBarSettingsDialog(QDialog):
 
     def on_apply_clicked(self):
         self.apply_clicked.emit(self.get_settings())
+
+class ExcelImportDialog(QDialog):
+    """
+    Dialog to configure Excel import options (sheet, range, headers).
+    """
+    def __init__(self, sheet_names, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Import Excel Options")
+        self.resize(350, 200)
+        self.init_ui(sheet_names)
+
+    def init_ui(self, sheet_names):
+        layout = QFormLayout(self)
+        
+        self.sheet_combo = QComboBox()
+        self.sheet_combo.addItems(sheet_names)
+        layout.addRow("Select Sheet:", self.sheet_combo)
+        
+        self.col_range = QLineEdit()
+        self.col_range.setPlaceholderText("e.g., A:C or A, B, D")
+        layout.addRow("Column Range:", self.col_range)
+        
+        self.row_range = QLineEdit()
+        self.row_range.setPlaceholderText("e.g., 1:100")
+        layout.addRow("Row Range:", self.row_range)
+        
+        self.header_cb = QCheckBox("First row contains headers")
+        self.header_cb.setChecked(True)
+        layout.addRow(self.header_cb)
+        
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
+                                           QDialogButtonBox.StandardButton.Cancel)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        layout.addRow(self.button_box)
+
+    def get_options(self):
+        return {
+            'sheet_name': self.sheet_combo.currentText(),
+            'col_range': self.col_range.text().strip(),
+            'row_range': self.row_range.text().strip(),
+            'has_headers': self.header_cb.isChecked()
+        }
+
+class CSVImportDialog(QDialog):
+    """
+    Dialog to configure CSV import options (separator, headers).
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Import CSV Options")
+        self.resize(300, 150)
+        self.init_ui()
+
+    def init_ui(self):
+        layout = QFormLayout(self)
+        
+        self.sep_combo = QComboBox()
+        self.sep_combo.addItems([", (Comma)", "; (Semicolon)", "\\t (Tab)", "| (Pipe)"])
+        self.sep_combo.setEditable(True)
+        layout.addRow("Separator:", self.sep_combo)
+        
+        self.header_cb = QCheckBox("First row contains headers")
+        self.header_cb.setChecked(True)
+        layout.addRow(self.header_cb)
+        
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
+                                           QDialogButtonBox.StandardButton.Cancel)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        layout.addRow(self.button_box)
+
+    def get_options(self):
+        sep_text = self.sep_combo.currentText()
+        if "(Comma)" in sep_text: sep = ","
+        elif "(Semicolon)" in sep_text: sep = ";"
+        elif "\\t" in sep_text: sep = "\t"
+        elif "(Pipe)" in sep_text: sep = "|"
+        else: sep = sep_text
+        
+        return {
+            'sep': sep,
+            'has_headers': self.header_cb.isChecked()
+        }
+
+class SettingsDialog(QDialog):
+    """
+    Dialog to configure global application settings.
+    """
+    def __init__(self, parent=None, current_settings=None):
+        super().__init__(parent)
+        self.setWindowTitle("Configuration")
+        self.resize(300, 100)
+        self.settings = current_settings or {'date_format': 'DD/MM/YYYY'}
+        self.init_ui()
+
+    def init_ui(self):
+        layout = QFormLayout(self)
+        
+        self.date_format_combo = QComboBox()
+        self.date_format_combo.addItems(["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"])
+        self.date_format_combo.setCurrentText(self.settings.get('date_format', 'DD/MM/YYYY'))
+        layout.addRow("Date Format:", self.date_format_combo)
+        
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
+                                           QDialogButtonBox.StandardButton.Cancel)
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        layout.addRow(self.button_box)
+
+    def get_settings(self):
+        return {
+            'date_format': self.date_format_combo.currentText()
+        }
+
+class SanityCheckDialog(QDialog):
+    """
+    Dialog to show a summary of formatting errors and allow auto-fixing.
+    """
+    def __init__(self, report, column_names, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Data Sanity Check")
+        self.resize(400, 300)
+        self.report = report # col_idx: error_count
+        self.column_names = column_names
+        self.init_ui()
+
+    def init_ui(self):
+        layout = QVBoxLayout(self)
+        
+        label = QLabel("The following formatting issues were found:")
+        layout.addWidget(label)
+        
+        self.list_widget = QListWidget()
+        for col_idx, count in self.report.items():
+            name = self.column_names[col_idx]
+            item = QListWidgetItem(f"Column {name}: {count} errors")
+            item.setData(Qt.ItemDataRole.UserRole, col_idx)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.list_widget.addItem(item)
+            
+        layout.addWidget(self.list_widget)
+        
+        hint = QLabel("Auto-fix will strip whitespace and correct decimals in selected columns.")
+        hint.setStyleSheet("color: gray; font-size: 10px;")
+        layout.addWidget(hint)
+        
+        self.button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | 
+                                           QDialogButtonBox.StandardButton.Cancel)
+        self.button_box.button(QDialogButtonBox.StandardButton.Ok).setText("Fix Selected")
+        self.button_box.accepted.connect(self.accept)
+        self.button_box.rejected.connect(self.reject)
+        layout.addWidget(self.button_box)
+
+    def get_selected_columns(self):
+        cols = []
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                cols.append(item.data(Qt.ItemDataRole.UserRole))
+        return cols

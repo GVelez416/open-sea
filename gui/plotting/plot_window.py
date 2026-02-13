@@ -2,7 +2,7 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout
 from PyQt6.QtGui import QColor, QPen, QFont
 import pyqtgraph as pg
 import numpy as np
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from gui.dialogs import PlotConfigurationDialog
 
 class ClickableAxisItem(pg.AxisItem):
@@ -32,6 +32,8 @@ class PlotWindow(QWidget):
     """
     Base class for scientific visualization using pyqtgraph.
     """
+    point_selected = pyqtSignal(float, float)
+
     def __init__(self):
         super().__init__()
         self.layout = QVBoxLayout(self)
@@ -75,13 +77,17 @@ class PlotWindow(QWidget):
             'error_bars': {
                 'show': True,
                 'thickness': 1.0,
-                'cap_size': 0,
+                'cap_size': 0.0,
                 'manual_colors': []
             }
         }
         
         self.last_datasets = None
         self.last_plot_type = "line"
+        self.pointer_active = False
+        
+        # Connect mouse clicks on the plot area
+        self.plot_widget.scene().sigMouseClicked.connect(self.handle_mouse_click)
         
         # Initial Apply
         self.axis_bottom.setPen(pg.mkPen('k', width=1))
@@ -277,6 +283,58 @@ class PlotWindow(QWidget):
         self.plot_settings['error_bars'] = error_settings
         if self.last_datasets:
             self.update_plot(self.last_datasets, self.last_plot_type)
+
+    def toggle_pointer_mode(self, active):
+        """Enable or disable the coordinate pointer tool."""
+        self.pointer_active = active
+        if active:
+            self.plot_widget.setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.plot_widget.unsetCursor()
+
+    def handle_mouse_click(self, event):
+        """Map click coordinates to the NEAREST data point and emit signal."""
+        if self.pointer_active and event.button() == Qt.MouseButton.LeftButton:
+            vb = self.plot_widget.plotItem.vb
+            scene_pos = event.scenePos()
+            
+            if self.plot_widget.plotItem.sceneBoundingRect().contains(scene_pos):
+                mouse_point = vb.mapSceneToView(scene_pos)
+                mx, my = mouse_point.x(), mouse_point.y()
+                
+                # Find nearest neighbor in cached datasets
+                if not self.last_datasets:
+                    return
+
+                best_dist = float('inf')
+                best_point = (None, None)
+                
+                # We should normalize distances based on the current view range 
+                # to make snapping feel "natural" regardless of axis scales.
+                view_range = vb.viewRange()
+                x_scale = view_range[0][1] - view_range[0][0]
+                y_scale = view_range[1][1] - view_range[1][0]
+                
+                if x_scale == 0 or y_scale == 0:
+                    return
+
+                for data_x, data_y, _, _, _, _ in self.last_datasets:
+                    dx_arr = np.array(data_x)
+                    dy_arr = np.array(data_y)
+                    
+                    if len(dx_arr) == 0:
+                        continue
+                        
+                    # Normalized Euclidean Distance
+                    dist_sq = ((dx_arr - mx) / x_scale)**2 + ((dy_arr - my) / y_scale)**2
+                    min_idx = np.argmin(dist_sq)
+                    
+                    if dist_sq[min_idx] < best_dist:
+                        best_dist = dist_sq[min_idx]
+                        best_point = (dx_arr[min_idx], dy_arr[min_idx])
+                
+                if best_point[0] is not None:
+                    self.point_selected.emit(best_point[0], best_point[1])
 
     def update_plot(self, datasets, plot_type="line"):
         # Cache for live apply
